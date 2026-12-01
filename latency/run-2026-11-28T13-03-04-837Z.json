@@ -1,0 +1,177 @@
+{
+  "pollMs": 250,
+  "startedAt": "2026-11-28T13:03:04.837Z",
+  "trades": [
+    {
+      "trade": 10,
+      "origin": "?",
+      "toArbFiredMs": 0,
+      "baseLegMs": 161,
+      "unichainLegMs": 1110,
+      "endToEndMs": 1110,
+      "profit": 7.223232147246467
+    },
+    {
+      "trade": 11,
+      "origin": "base",
+      "toArbFiredMs": 497,
+      "baseLegMs": 1077,
+      "unichainLegMs": 2796,
+      "endToEndMs": 2796,
+      "profit": 6.584106795300395
+    },
+    {
+      "trade": 12,
+      "origin": "unichain",
+      "toArbFiredMs": 277,
+      "baseLegMs": 299,
+      "unichainLegMs": 3029,
+      "endToEndMs": 3029,
+      "profit": 5.955613869782043
+    },
+    {
+      "trade": 13,
+      "origin": "base",
+      "toArbFiredMs": 2149,
+      "baseLegMs": 3059,
+      "unichainLegMs": 5058,
+      "endToEndMs": 5058,
+      "profit": 5.3375192319405
+    },
+    {
+      "trade": 14,
+      "origin": "base",
+      "toArbFiredMs": 852,
+      "baseLegMs": 2018,
+      "unichainLegMs": 3909,
+      "endToEndMs": 3909,
+      "profit": 4.729595141216948
+    },
+    {
+      "trade": 15,
+      "origin": "base",
+      "toArbFiredMs": 1687,
+      "baseLegMs": 2049,
+      "unichainLegMs": 3973,
+      "endToEndMs": 3973,
+      "profit": 4.131620046962463
+    },
+    {
+      "trade": 16,
+      "origin": "base",
+      "toArbFiredMs": 1445,
+      "baseLegMs": 1975,
+      "unichainLegMs": 4537,
+      "endToEndMs": 4537,
+      "profit": 3.5433783880086707
+    },
+    {
+      "trade": 17,
+      "origin": "base",
+      "toArbFiredMs": 1611,
+      "baseLegMs": 3063,
+      "unichainLegMs": 4445,
+      "endToEndMs": 4445,
+      "profit": 2.964660399755321
+    },
+    {
+      "trade": 18,
+      "origin": "base",
+      "toArbFiredMs": 849,
+      "baseLegMs": 2043,
+      "unichainLegMs": 3625,
+      "endToEndMs": 3625,
+      "profit": 2.395261928454924
+    },
+    {
+      "trade": 19,
+      "origin": "base",
+      "toArbFiredMs": 1009,
+      "baseLegMs": 1971,
+      "unichainLegMs": 3811,
+      "endToEndMs": 3811,
+      "profit": 1.8349842523897781
+    },
+    {
+      "trade": 20,
+      "origin": "base",
+      "toArbFiredMs": 1656,
+      "baseLegMs": 1977,
+      "unichainLegMs": 5928,
+      "endToEndMs": 5928,
+      "profit": 1.283633909651128
+    },
+    {
+      "trade": 21,
+      "origin": "base",
+      "toArbFiredMs": 1828,
+      "baseLegMs": 3046,
+      "unichainLegMs": 4616,
+      "endToEndMs": 4616,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 22,
+      "origin": "unichain",
+      "toArbFiredMs": 630,
+      "baseLegMs": 1496,
+      "unichainLegMs": 2714,
+      "endToEndMs": 2714,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 23,
+      "origin": "base",
+      "toArbFiredMs": 808,
+      "baseLegMs": 2210,
+      "unichainLegMs": 3443,
+      "endToEndMs": 3443,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 24,
+      "origin": "base",
+      "toArbFiredMs": 1083,
+      "baseLegMs": 1192,
+      "unichainLegMs": 2784,
+      "endToEndMs": 2784,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 25,
+      "origin": "base",
+      "toArbFiredMs": 35,
+      "baseLegMs": null,
+      "unichainLegMs": 2844,
+      "endToEndMs": null,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 26,
+      "origin": "unichain",
+      "toArbFiredMs": 1655,
+      "baseLegMs": 2495,
+      "unichainLegMs": 4139,
+      "endToEndMs": 4139,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 27,
+      "origin": "base",
+      "toArbFiredMs": 900,
+      "baseLegMs": 1953,
+      "unichainLegMs": 3425,
+      "endToEndMs": 3425,
+      "profit": 0.7410225322438483
+    },
+    {
+      "trade": 28,
+      "origin": "base",
+      "toArbFiredMs": 1061,
+      "baseLegMs": 1963,
+      "unichainLegMs": 3284,
+      "endToEndMs": 3284,
+      "profit": 0.7410225322438483
+    }
+  ]
+}

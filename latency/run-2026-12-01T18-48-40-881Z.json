@@ -1,0 +1,46 @@
+{
+  "pollMs": 250,
+  "startedAt": "2026-12-01T18:48:40.881Z",
+  "trades": [
+    {
+      "trade": 1,
+      "origin": "base",
+      "toArbFiredMs": 315,
+      "baseLegMs": 654,
+      "unichainLegMs": 2068,
+      "endToEndMs": 2068,
+      "failed": false,
+      "profit": 4.2056818182357
+    },
+    {
+      "trade": 2,
+      "origin": "unichain",
+      "toArbFiredMs": 86,
+      "baseLegMs": 514,
+      "unichainLegMs": 1869,
+      "endToEndMs": 1869,
+      "failed": false,
+      "profit": 3.0669303162207036
+    },
+    {
+      "trade": 3,
+      "origin": "unichain",
+      "toArbFiredMs": 145,
+      "baseLegMs": 634,
+      "unichainLegMs": 2352,
+      "endToEndMs": 2352,
+      "failed": false,
+      "profit": 1.963698756608113
+    },
+    {
+      "trade": 4,
+      "origin": "base",
+      "toArbFiredMs": 750,
+      "baseLegMs": 1252,
+      "unichainLegMs": 3675,
+      "endToEndMs": 3675,
+      "failed": false,
+      "profit": 0.8945249119296051
+    }
+  ]
+}

@@ -16,19 +16,42 @@ Base Sepolia      MiniPool ──Reserves──┘     quote both ways,    └�
 |---|---|---|
 | `MiniPool` | origin ×2 | Constant-product pool (Uniswap V2 math, 0.3% fee). Emits `Reserves(r0, r1, ts)`. |
 | `ArbExecutor` | origin ×2 | Callback target. Holds inventory, swaps, emits `Executed(tradeId, ok, out, latencySec)` even on failure. |
-| `GapWatcher` | Lasna | Subscribes to both pools and both executors. Quotes the round trip and fires two callbacks. Never more than one arb in flight. |
+| `GapWatcher` | Lasna | Subscribes to both pools and both executors. Quotes the round trip and fires two callbacks. Never more than one arb in flight. Halts if any leg fails. |
 
-## Live deployment (testnet)
+### Safety rails
+
+The first live deployment (v1, below) showed what goes wrong in practice, so `GapWatcher` now has three guards:
+
+- **Circuit breaker.** If any leg reports `ok = false`, the watcher halts and emits `Halted`. A failed swap doesn't move its pool, so without this the watcher would re-fire the same bad quote forever. v1 did exactly that and burned 0.69 lREACT.
+- **Fresh prices after recovery.** `resume()` (owner only) clears the halt and forgets both venues' reserves, so nothing fires until both pools have reported again. That covers events missed while the contract was paused.
+- **Balance guard.** No arb starts unless the watcher holds at least 0.1 lREACT plus any outstanding debt. A contract in debt is paused by Reactive and misses events, which is how v1's reserves went stale in the first place.
+
+## Live deployment (testnet, v2)
 
 | Contract | Chain | Address |
 |---|---|---|
-| `GapWatcher` | Reactive Lasna (5318007) | `0xaCd69B64BCa3dfca0d1F22Dd838D1AB4D1F51f6e` |
-| `MiniPool` | Unichain Sepolia (1301) and Base Sepolia (84532) | `0x97B660f2cA94d8C5F4DB59c4FCeAdb8Af2505a38` |
-| `ArbExecutor` | Unichain Sepolia and Base Sepolia | `0xcd94F15446bAef80CCeeE8f92A3C10EcE71beE6a` |
+| `GapWatcher` | Reactive Lasna (5318007) | `0xb8D38D43CBcb3F901B04b9E7481f52c41A8bc4A3` |
+| `MiniPool` A | Unichain Sepolia (1301) | `0xDa9187C446f0579045179B46C19969C116Af5505` |
+| `MiniPool` B | Base Sepolia (84532) | `0x14ce2789c5D8B15d19FF2bE26028D29e2e685A94` |
+| `ArbExecutor` A | Unichain Sepolia | `0x82722217F12595CFc420357cB61A6269faCb4caA` |
+| `ArbExecutor` B | Base Sepolia | `0x19Ca25e2632ee2e30CA27Bea71d9bea5A331A1a3` |
 
-The pool and executor addresses are the same on both chains because they were deployed from the same wallet at the same nonces.
+### v2 run: 500 tUSD whale, four arbs, timed in milliseconds
 
-### First run: one whale swap, nine arbs
+Both pools started at 1:1, so the watcher held fire. Then `latency.mjs --whale 500` bought GAP on Base Sepolia. The watcher fired four arbs back to back and **all 8 legs succeeded, for +10.13 GAP**. It stopped by itself once the next round trip would have earned less than `MIN_PROFIT`, and ended idle (not halted, no debt). Again, every quoted profit matched what executed on-chain to the wei.
+
+| # | `ArbFired` (Lasna) | Sell 50 GAP (Base Sepolia) | Buy back GAP (Unichain Sepolia) | Profit (GAP) | Lasna reacts | Base leg | Unichain leg |
+|---|---|---|---|---|---|---|---|
+| 1 | [`0x43ad…df9e`](https://lasna.reactscan.net/tx/0x43ad0d3fa7b3897ec7af180ad5ff6be5f302f91afd4998c2bc3a2119cf20df9e) | [`0x10ab…fe7b`](https://sepolia.basescan.org/tx/0x10abfc4c01449d3070c52f33165ce48bf59cf5b99f1b6852e8e06f5ff84bfe7b) | [`0xf414…71cf`](https://sepolia.uniscan.xyz/tx/0xf414c4a7bf8ac788093690d0888f5a0754e6bd430ffcfb11eae46886a35c71cf) | 4.21 | 315 ms | 654 ms | 2068 ms |
+| 2 | [`0x69cb…02cb`](https://lasna.reactscan.net/tx/0x69cb89a8d0d394edc7262777ea37d73f6eec96efca7c210d434b86609caf02cb) | [`0x4602…21b4`](https://sepolia.basescan.org/tx/0x46025bc842abf3ea13ee0c011a8d5723faa84faa5a51748218df02bde2d421b4) | [`0xaff4…f6f6`](https://sepolia.uniscan.xyz/tx/0xaff41fc5adba35e72c59e654cfb00cea280d5a04e824ad524079bf7eb667f6f6) | 3.07 | 86 ms | 514 ms | 1869 ms |
+| 3 | [`0x8fb4…ea3d`](https://lasna.reactscan.net/tx/0x8fb40d41d4ef4b3176599cd73c0028fb995d4f0668488ceb26a4201d8d2aea3d) | [`0x91fe…fcef`](https://sepolia.basescan.org/tx/0x91fea2b6874c76393ef376d0c68c3fda79600c95223320ff4eb5afa61df9fcef) | [`0x48a5…2e28`](https://sepolia.uniscan.xyz/tx/0x48a53f4ddf61967e53aa4b5ccd1e211a7230afaa9c59fd9e49291019163e2e28) | 1.96 | 145 ms | 634 ms | 2352 ms |
+| 4 | [`0xe404…5f30`](https://lasna.reactscan.net/tx/0xe404acfd3a2fbf4d53c80760498a6b5ed6d184b22ffaa05bbcafd392bd995f30) | [`0xe8e7…b27a`](https://sepolia.basescan.org/tx/0xe8e7e05738b3a53846eb8b07b3162c64b5a0cef9ee11c4da589cb8c510cbb27a) | [`0x020e…e811`](https://sepolia.uniscan.xyz/tx/0x020e0188fb1c75a1b8185e5d25d2a44c7b3a1228b07cff48762ca5c65dbce811) | 0.89 | 750 ms | 1252 ms | 3675 ms |
+
+All times are measured from the price move that triggered the trade, as seen by the [latency logger](#latency-logger). **Median from price move to both legs done: 2.35 s.** Lasna reacts within a few hundred milliseconds and the Base leg lands in under a second. The Unichain times are inflated by its public RPC: during this run the watcher had already fired #4 before the logger saw #3's Unichain leg.
+
+## Earlier run (v1): one whale swap, nine arbs
+
+v1 contracts: watcher `0xaCd69B64BCa3dfca0d1F22Dd838D1AB4D1F51f6e` on Lasna; pool `0x97B660f2cA94d8C5F4DB59c4FCeAdb8Af2505a38` and executor `0xcd94F15446bAef80CCeeE8f92A3C10EcE71beE6a` on both origin chains. They're retired: v1 has no safety rails.
 
 A single 2,000 tUSD buy on Base Sepolia pushed GAP to about 1.44 tUSD there, against 1.00 on Unichain. The watcher fired, re-armed after each confirmed round trip, and closed the gap in **9 back-to-back arbs**. All 18 legs succeeded, for a total of **+125.6 GAP** in profit. Every trade's quoted profit on Lasna matched what executed on-chain to the wei.
 
@@ -44,15 +67,30 @@ A single 2,000 tUSD buy on Base Sepolia pushed GAP to about 1.44 tUSD there, aga
 | 8 | [`0xb2af…bcd2`](https://lasna.reactscan.net/tx/0xb2af3fdc882b8841a09db08856f1fac610028a0154fc30f5ec9aae92dc8ebcd2) | [`0xff08…2148`](https://sepolia.basescan.org/tx/0xff08961de1a88175db0323ea835fc091c1146af7e9b84cf1e5f3b9b7ad382148) | [`0x0948…94df`](https://sepolia.uniscan.xyz/tx/0x0948876e220dd9708a0b451d7b632d89372f75720d5ffd06cfd87ca7d6ca94df) | 9.26 | 1 s / 2 s |
 | 9 | [`0x58b2…c212`](https://lasna.reactscan.net/tx/0x58b24b2465a287d7526ad04c6998a2ead1c600fe89ceeb6e0b421d39d3d8c212) | [`0xf4a8…b7b4`](https://sepolia.basescan.org/tx/0xf4a8618d601ba6000f455cba678b49a28aeb0226e82b620fc68042ab1324b7b4) | [`0x3762…9f96`](https://sepolia.uniscan.xyz/tx/0x3762af91227d0c1c4d507d174a9b6b7c7f3a5189f4b8bd66743273a4f1929f96) | 7.86 | 1 s / 2 s |
 
-Latency is `block.timestamp` of the callback minus the timestamp of the `Reserves` event that triggered it, measured on-chain by `ArbExecutor`. Block timestamps have 1-second resolution, so these are upper bounds.
+Latency here is `block.timestamp` of the callback minus the timestamp of the `Reserves` event that triggered it, measured on-chain by `ArbExecutor`. Block timestamps have 1-second resolution, so these are upper bounds.
+
+The v1 watcher ran out of lREACT on trade 9 and missed one event while paused, which left its copy of the Unichain prices a trade behind. On the next run, every Unichain leg failed its slippage check and the Base executor ran out of GAP, but v1 kept re-firing. That's what the [safety rails](#safety-rails) fix.
+
+## Latency logger
+
+`scripts/latency.mjs` polls all three chains every 250 ms and prints a millisecond timeline per trade: trigger, then `ArbFired` on Lasna, then each leg. It has no dependencies beyond Node 20.6 or later.
+
+```sh
+node --env-file=.env scripts/latency.mjs --whale 500   # open a gap on Base and time the arbs it causes
+node --env-file=.env scripts/latency.mjs               # just watch
+node scripts/latency.mjs --selftest
+```
+
+Each run is saved to `latency/run-<timestamp>.json`. Times are when the logger first *saw* each event, so they include up to 250 ms of polling jitter plus any lag from the RPC. Unichain Sepolia's public RPC lags noticeably, so its numbers are pessimistic.
 
 ## Test
 
 ```sh
-forge test
+forge test                              # 10 tests
+node scripts/latency.mjs --selftest
 ```
 
-The full loop runs in one EVM against a mocked system contract: reserves, then two callbacks, then the proxy delivers them, then a net token0 profit, then `Executed`, which clears the in-flight flag.
+The full loop runs in one EVM against a mocked system contract: reserves, then two callbacks, then the proxy delivers them, then a net token0 profit, then `Executed`, which clears the in-flight flag. Separate tests cover the circuit breaker, `resume()`, the balance guard, spoofed and stale events, and executor authorization.
 
 ## Deploy runbook
 
@@ -74,9 +112,9 @@ source .env
    forge script script/Deploy.s.sol:DeployVenue --rpc-url unichain_sepolia --private-key $PRIVATE_KEY --broadcast
    forge script script/Deploy.s.sol:DeployVenue --rpc-url base_sepolia --private-key $PRIVATE_KEY --broadcast
    ```
-2. **Watcher** (Lasna) → `WATCHER`. Funding it with 0.5 lREACT covers about 9 arbs (see [Costs](#costs)):
+2. **Watcher** (Lasna) → `WATCHER`. Each arb costs about 0.06 lREACT and the balance guard keeps 0.1 in reserve, so 1.5 lREACT covers about 23 arbs (see [Costs](#costs)):
    ```sh
-   WATCHER_FUNDING=500000000000000000 forge script script/Deploy.s.sol:DeployWatcher --rpc-url lasna --private-key $PRIVATE_KEY --broadcast
+   WATCHER_FUNDING=1500000000000000000 forge script script/Deploy.s.sol:DeployWatcher --rpc-url lasna --private-key $PRIVATE_KEY --broadcast
    ```
 3. **Executors** → `EXEC_A`, `EXEC_B`. 0.005 ETH each is plenty, since callbacks cost fractions of a cent in gas:
    ```sh
@@ -98,22 +136,23 @@ source .env
      cast send $2 "swap(bool,uint256,uint256,address)" false $3 0 $ME --rpc-url $1 --private-key $PRIVATE_KEY
    }
    buy $UNICHAIN_SEPOLIA_RPC $POOL_A 1ether     # seed A
-   buy $BASE_SEPOLIA_RPC $POOL_B 2000ether      # whale on B: the gap opens
+   buy $BASE_SEPOLIA_RPC $POOL_B 1ether         # seed B
    ```
-   Then watch for `ArbFired` on https://lasna.reactscan.net and `Executed` on both origin chains. The watcher keeps re-arming until the gap is too small to be worth closing.
+   Then open a gap and time it with the [latency logger](#latency-logger) (`--whale 500`), or by hand with `buy $BASE_SEPOLIA_RPC $POOL_B 500ether`. The watcher keeps re-arming until the gap is too small to be worth closing.
 
 **Troubleshooting**
 - A forge script fails while simulating on Lasna: retry with `--skip-simulation`.
-- `pending` is stuck at 1 or 2: check `debt(address)` for the watcher on the system contract `0x8888…8888`. A watcher that's in debt is paused and misses events. Send it lREACT, then call `coverDebt()` and `reset()`. Do the same for an executor on its callback proxy.
+- `halted()` is true: a leg failed. Common causes are an executor out of inventory, or out of ETH for callback fees. Fix the cause, then call `resume()` and seed both pools again.
+- `pending` is stuck at 1 or 2: check `debt(address)` for the watcher on the system contract `0x8888…8888`. A watcher that's in debt is paused and misses events. Send it lREACT, then call `coverDebt()` and `resume()`. Do the same for an executor on its callback proxy.
 - Unichain Sepolia's public RPC rejects large log ranges and can lag on nonces. Query logs in chunks of 500 blocks, and retry a `nonce too low` error.
 
 ## Costs
 
-Measured on the first live run:
+Measured on the live runs:
 
 | Item | Cost |
 |---|---|
-| One arb on Lasna (2 `Reserves` + 2 `Executed` reactive txs, 2 callback requests) | about **0.055 lREACT** |
+| One arb on Lasna (2 `Reserves` + 2 `Executed` reactive txs, 2 callback requests) | about **0.055–0.06 lREACT** |
 | One callback leg | about 0.0000009 ETH on Base Sepolia, about 0.0000002 ETH on Unichain Sepolia |
 | Deploy gas per L2 (tokens, pool, executor, seed swaps) | about 0.000016 ETH on Base Sepolia, about 0.000002 ETH on Unichain Sepolia |
 
@@ -122,5 +161,5 @@ So the expensive part is the reactive side, not the callbacks. Budget lREACT by 
 ## Known limits
 - Fixed trade size (`ARB_SIZE`), not the profit-maximising size.
 - No inventory rebalancing between chains. Executors drift one-sided after many arbs.
-- If one leg fails, that trade is one-sided. Both legs still report back, so the watcher never gets stuck.
-- On-chain latency has 1-second resolution (block timestamps).
+- If one leg fails, that trade is one-sided. The watcher halts instead of retrying, and an operator has to call `resume()`.
+- On-chain latency has 1-second resolution (block timestamps). The logger gives milliseconds but includes polling and RPC lag.
