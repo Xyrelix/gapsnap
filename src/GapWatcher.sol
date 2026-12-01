@@ -33,8 +33,16 @@ contract GapWatcher is AbstractReactive {
     uint256 public tradeId;
     uint256 public pending; // legs of `tradeId` not yet confirmed
     uint256 public lastOriginTs;
+    /// @dev Set when any leg fails. A failed swap doesn't move its pool, so without this the watcher
+    /// would re-fire the same bad quote forever and burn its balance.
+    bool public halted;
+
+    /// @dev One arb costs ~0.055 lREACT. Below this, don't start one: going into debt mid-trade pauses
+    /// the contract, and the events it misses leave it with stale reserves.
+    uint256 internal constant MIN_BALANCE = 0.1 ether;
 
     event ArbFired(uint256 indexed tradeId, uint256 sellChainId, uint256 buyChainId, uint256 expectedProfit);
+    event Halted(uint256 indexed tradeId, uint256 chainId);
 
     error OnlyOwner();
     error AlreadySet();
@@ -70,10 +78,13 @@ contract GapWatcher is AbstractReactive {
         SYSTEM.subscribe(b.chainId, execB, EXECUTED_TOPIC, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
     }
 
-    /// @notice Escape hatch if a callback never lands (e.g. executor ran out of ETH).
-    function reset() external {
+    /// @notice Clears a halt or a stuck trade. Forgets both venues' reserves too, since they may be stale
+    /// (missed events, a failed leg): no arb fires until both pools have reported again.
+    function resume() external {
         if (msg.sender != owner) revert OnlyOwner();
         pending = 0;
+        halted = false;
+        (a.r0, a.r1, b.r0, b.r1) = (0, 0, 0, 0);
     }
 
     function coverDebt() external {
@@ -91,6 +102,11 @@ contract GapWatcher is AbstractReactive {
             if (!known) return;
             if (log.topic1 != tradeId || pending == 0) return;
             pending--;
+            (bool ok,,) = abi.decode(log.data, (bool, uint256, uint256));
+            if (!ok && !halted) {
+                halted = true;
+                emit Halted(tradeId, log.chainId);
+            }
         } else {
             return;
         }
@@ -98,7 +114,8 @@ contract GapWatcher is AbstractReactive {
     }
 
     function _maybeArb() internal {
-        if (pending != 0 || a.r0 == 0 || b.r0 == 0) return;
+        if (halted || pending != 0 || a.r0 == 0 || b.r0 == 0) return;
+        if (address(this).balance < MIN_BALANCE + SYSTEM.debt(address(this))) return;
         if (_tryArb(a, b)) return;
         _tryArb(b, a);
     }

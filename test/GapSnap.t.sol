@@ -44,7 +44,7 @@ contract GapSnapTest is Test {
         poolA = _pool(1000e18, 1000e18); // 1 token0 = 1.0 token1
         poolB = _pool(1000e18, 1200e18); // 1 token0 = 1.2 token1
 
-        w = new GapWatcher(CHAIN_A, address(poolA), CHAIN_B, address(poolB), 10e18, 0.1e18, 50);
+        w = new GapWatcher{value: 1 ether}(CHAIN_A, address(poolA), CHAIN_B, address(poolB), 10e18, 0.1e18, 50);
         execA = _executor(poolA);
         execB = _executor(poolB);
         w.setExecutors(address(execA), address(execB));
@@ -100,10 +100,46 @@ contract GapSnapTest is Test {
 
     function test_noArbBelowMinProfit() public {
         poolB = _pool(1000e18, 1001e18);
-        w = new GapWatcher(CHAIN_A, address(poolA), CHAIN_B, address(poolB), 10e18, 0.1e18, 50);
+        w = new GapWatcher{value: 1 ether}(CHAIN_A, address(poolA), CHAIN_B, address(poolB), 10e18, 0.1e18, 50);
         _reserves(CHAIN_A, poolA);
         _reserves(CHAIN_B, poolB);
         assertEq(sys.count(), 0);
+    }
+
+    /// The live bug: a failed leg doesn't move its pool, so the old watcher re-fired the same quote forever.
+    function test_failedLegHaltsUntilResumeAndFreshReserves() public {
+        _reserves(CHAIN_A, poolA);
+        _reserves(CHAIN_B, poolB);
+        _executed(CHAIN_B, address(execB), 1, true);
+        _executed(CHAIN_A, address(execA), 1, false);
+        assertTrue(w.halted());
+        assertEq(w.pending(), 0);
+
+        _reserves(CHAIN_A, poolA);
+        _reserves(CHAIN_B, poolB);
+        assertEq(sys.count(), 2, "halted: no re-fire on the same gap");
+
+        vm.prank(address(0xBAD));
+        vm.expectRevert(GapWatcher.OnlyOwner.selector);
+        w.resume();
+
+        w.resume();
+        assertFalse(w.halted());
+        _reserves(CHAIN_B, poolB);
+        assertEq(sys.count(), 2, "resume forgot reserves: waits for both venues");
+        _reserves(CHAIN_A, poolA);
+        assertEq(sys.count(), 4, "both fresh: fires again");
+    }
+
+    function test_noArbWhenBalanceLow() public {
+        vm.deal(address(w), 0.09 ether);
+        _reserves(CHAIN_A, poolA);
+        _reserves(CHAIN_B, poolB);
+        assertEq(sys.count(), 0, "under MIN_BALANCE: don't start a trade it can't finish");
+
+        vm.deal(address(w), 0.1 ether);
+        _reserves(CHAIN_B, poolB);
+        assertEq(sys.count(), 2);
     }
 
     function test_executorAuth() public {
@@ -168,7 +204,11 @@ contract GapSnapTest is Test {
     }
 
     function _executed(uint256 chainId, address src, uint256 id) internal {
-        _react(chainId, src, uint256(ArbExecutor.Executed.selector), id, abi.encode(true, 0, 0));
+        _executed(chainId, src, id, true);
+    }
+
+    function _executed(uint256 chainId, address src, uint256 id, bool ok) internal {
+        _react(chainId, src, uint256(ArbExecutor.Executed.selector), id, abi.encode(ok, 0, 0));
     }
 
     function _react(uint256 chainId, address src, uint256 topic0, uint256 topic1, bytes memory data) internal {
