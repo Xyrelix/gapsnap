@@ -1,4 +1,4 @@
-# GapSnap
+![GapSnap](assets/banner.png)
 
 Cross-chain price-gap arbitrage that runs itself. Built for the Reactive Omni Buildathon, **Every Second Counts** track.
 

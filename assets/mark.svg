@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- A disc split in two, halves offset vertically: the price gap between two chains. -->
+  <path d="M29 9 A23 23 0 0 0 29 55 Z" transform="translate(0 5)" fill="#5eead4"/>
+  <path d="M35 9 A23 23 0 0 1 35 55 Z" transform="translate(0 -5)" fill="#5eead4"/>
+</svg>
