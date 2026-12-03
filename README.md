@@ -81,7 +81,7 @@ node --env-file=.env scripts/latency.mjs               # just watch
 node scripts/latency.mjs --selftest
 ```
 
-Each run is saved to `latency/run-<timestamp>.json`. Times are when the logger first *saw* each event, so they include up to 250 ms of polling jitter plus any lag from the RPC. Unichain Sepolia's public RPC lags noticeably, so its numbers are pessimistic.
+Each leg line also shows its **on-chain latency**, taken from block timestamps by `ArbExecutor`, which RPC lag can't distort. Legs that a lagging RPC delivers before their `ArbFired` are held and matched later. Each run is saved to `latency/run-<timestamp>.json`. Times are when the logger first *saw* each event, so they include up to 250 ms of polling jitter plus any lag from the RPC. Unichain Sepolia's public RPC lags noticeably, so its numbers are pessimistic.
 
 ## Test
 

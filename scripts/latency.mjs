@@ -21,6 +21,8 @@ const CHAIN_NAME = { 84532: "base", 1301: "unichain" };
 /** Links raw events into trades. Pure: feed it (chain, topic, tradeId, t) and read .trades. */
 export class Tracker {
   trades = new Map();
+  early = new Map(); // legs seen before their ArbFired: RPCs lag differently per chain
+  maxId = 0n;
   lastTrigger = null; // most recent event that could have (re-)armed the watcher
   lastEventAt = 0;
 
@@ -28,32 +30,50 @@ export class Tracker {
     this.lastEventAt = t;
     if (topic === TOPIC.arbFired) {
       const origin = this.lastTrigger ?? { chain: "?", t };
-      this.trades.set(id, { id, origin, fired: t, legs: {}, ...extra });
-      return { kind: "fired", trade: this.trades.get(id), ms: t - origin.t };
+      const tr = { id, origin, fired: t, legs: {}, onchain: {}, ...extra };
+      this.trades.set(id, tr);
+      if (id > this.maxId) this.maxId = id;
+      for (const leg of this.early.get(id) ?? []) this.#leg(tr, leg.chain, leg.t, leg.extra);
+      this.early.delete(id);
+      return { kind: "fired", trade: tr, ms: t - origin.t };
     }
-    const trigger = { chain, t };
     let out = { kind: "reserves", chain };
-    if (topic === TOPIC.executed && this.trades.has(id)) {
-      const tr = this.trades.get(id);
-      tr.legs[chain] = t;
-      if (!extra.ok) tr.failed = true;
-      out = { kind: "leg", trade: tr, chain, ms: t - tr.origin.t, done: Object.keys(tr.legs).length === 2 && !tr.failed };
+    if (topic === TOPIC.executed) {
+      if (this.trades.has(id)) out = { kind: "leg", ...this.#leg(this.trades.get(id), chain, t, extra) };
+      else if (id > this.maxId) {
+        this.early.set(id, [...(this.early.get(id) ?? []), { chain, t, extra }]);
+        return { kind: "early", chain }; // a leg of trade N can't be what triggered trade N
+      } else out = { kind: "ignored" };
     }
-    this.lastTrigger = trigger;
+    this.lastTrigger = { chain, t };
     return out;
   }
 
+  #leg(tr, chain, t, extra) {
+    tr.legs[chain] = t;
+    tr.onchain[chain] = extra.latency;
+    if (!extra.ok) tr.failed = true;
+    return { trade: tr, chain, ms: t - tr.origin.t, done: Object.keys(tr.legs).length === 2 && !tr.failed };
+  }
+
   summary() {
-    return [...this.trades.values()].map((tr) => ({
-      trade: Number(tr.id),
-      origin: tr.origin.chain,
-      toArbFiredMs: tr.fired - tr.origin.t,
-      baseLegMs: tr.legs.base != null ? tr.legs.base - tr.origin.t : null,
-      unichainLegMs: tr.legs.unichain != null ? tr.legs.unichain - tr.origin.t : null,
-      endToEndMs: Object.keys(tr.legs).length === 2 && !tr.failed ? Math.max(...Object.values(tr.legs)) - tr.origin.t : null,
-      failed: !!tr.failed,
-      profit: tr.profit,
-    }));
+    return [...this.trades.values()].map((tr) => {
+      // A leg seen before its trigger (RPC lag) has no meaningful wall-clock latency.
+      const since = (x) => (x == null || x < tr.origin.t ? null : x - tr.origin.t);
+      const base = since(tr.legs.base), uni = since(tr.legs.unichain);
+      return {
+        trade: Number(tr.id),
+        origin: tr.origin.chain,
+        toArbFiredMs: tr.fired - tr.origin.t,
+        baseLegMs: base,
+        unichainLegMs: uni,
+        endToEndMs: base != null && uni != null && !tr.failed ? Math.max(base, uni) : null,
+        baseOnchainSec: tr.onchain.base ?? null,
+        unichainOnchainSec: tr.onchain.unichain ?? null,
+        failed: !!tr.failed,
+        profit: tr.profit,
+      };
+    });
   }
 }
 
@@ -71,6 +91,7 @@ async function rpc(url, method, params) {
 async function watch(name, url, addresses, onLog) {
   let from = BigInt(await rpc(url, "eth_blockNumber", [])) + 1n;
   const seen = new Set();
+  let failures = 0;
   for (;;) {
     try {
       const head = BigInt(await rpc(url, "eth_blockNumber", []));
@@ -89,8 +110,11 @@ async function watch(name, url, addresses, onLog) {
         }
         from = to + 1n;
       }
+      failures = 0;
     } catch (e) {
-      console.error(`  [${name}] rpc error: ${e.message}`);
+      // Public RPCs fail transiently (lagging nodes, "range beyond head"). The next poll retries the
+      // same range, so only say something if it keeps failing.
+      if (++failures === 5) console.error(`  [${name}] rpc failing repeatedly: ${e.message}`);
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
@@ -108,7 +132,8 @@ function whale(amountTusd) {
   cast("send", pool, "swap(bool,uint256,uint256,address)", "false", amt, "0", me, "--rpc-url", rpcUrl, "--private-key", key);
 }
 
-const fmt = (ms) => (ms == null ? "    -" : `${ms}`.padStart(5) + " ms");
+const fmt = (ms) => (ms == null ? "      -" : `${ms}`.padStart(5) + " ms");
+const sec = (s) => (s == null ? "-" : `${s}s`);
 
 async function main() {
   const args = process.argv.slice(2);
@@ -124,21 +149,25 @@ async function main() {
     const topic = l.topics[0];
     const id = l.topics[1] ? BigInt(l.topics[1]) : null;
     const words = (l.data.slice(2).match(/.{64}/g) ?? []).map((w) => BigInt("0x" + w));
+    const clock = `+${((t - start) / 1000).toFixed(2)}s`.padStart(8);
     if (topic === TOPIC.halted) {
-      console.log(`  lasna    HALTED after trade #${id}: a leg failed. Fix the cause, then call resume() on the watcher.`);
+      console.log(`${clock} lasna    HALTED after #${id}: a leg failed. Fix it, then resume()`);
       return;
     }
-    const extra = topic === TOPIC.arbFired ? { profit: Number(words[2]) / 1e18 } : { ok: words[0] === 1n };
+    // Lines stay under 80 columns so they read well in a default console window.
+    const extra = topic === TOPIC.arbFired ? { profit: Number(words[2]) / 1e18 } : { ok: words[0] === 1n, latency: Number(words[2]) };
     const r = tr.on(chain, topic, id, t, extra);
-    const clock = `+${((t - start) / 1000).toFixed(2)}s`.padStart(8);
-    if (r.kind === "reserves") console.log(`${clock}  ${chain.padEnd(8)} price moved`);
+    const status = words[0] === 1n ? "ok" : "FAILED";
+    if (r.kind === "reserves") console.log(`${clock} ${chain.padEnd(8)} price moved`);
     if (r.kind === "fired")
-      console.log(`${clock}  lasna    ArbFired #${id}  sell ${CHAIN_NAME[words[0]]}, buy ${CHAIN_NAME[words[1]]}, +${extra.profit.toFixed(2)} GAP   ${fmt(r.ms)} after trigger (${r.trade.origin.chain})`);
+      console.log(`${clock} lasna    ARB #${id}: sell ${CHAIN_NAME[words[0]]}, buy ${CHAIN_NAME[words[1]]}  +${extra.profit.toFixed(2)} GAP  (+${r.ms} ms)`);
     if (r.kind === "leg")
-      console.log(`${clock}  ${chain.padEnd(8)} leg #${id} ${words[0] ? "ok" : "FAILED"}   ${fmt(r.ms)} after trigger${r.done ? "   <- round trip complete" : ""}`);
+      console.log(`${clock} ${chain.padEnd(8)} leg #${id} ${status}  on-chain ${sec(extra.latency)}  (+${r.ms} ms)${r.done ? "  <- round trip done" : ""}`);
+    if (r.kind === "early")
+      console.log(`${clock} ${chain.padEnd(8)} leg #${id} ${status}  on-chain ${sec(extra.latency)}  (seen before its ARB: RPC lag)`);
   };
 
-  console.log(`watching base, unichain, lasna every ${POLL_MS} ms (stops after ${idleSec}s idle once a trade completes)\n`);
+  console.log(`watching base, unichain, lasna every ${POLL_MS} ms\n`);
   watch("base", env.BASE_SEPOLIA_RPC, [env.POOL_B, env.EXEC_B], onLog);
   watch("unichain", env.UNICHAIN_SEPOLIA_RPC, [env.POOL_A, env.EXEC_A], onLog);
   watch("lasna", env.LASNA_RPC, [env.WATCHER], onLog);
@@ -154,11 +183,14 @@ async function main() {
   }
 
   const rows = tr.summary();
-  console.log("\n trade  origin    ->ArbFired   base leg   unichain leg   end-to-end");
+  console.log("\n trade   ->ARB     base leg  unichain leg  both done  on-chain base/uni");
   for (const r of rows)
-    console.log(`   #${String(r.trade).padEnd(3)} ${r.origin.padEnd(9)} ${fmt(r.toArbFiredMs)}   ${fmt(r.baseLegMs)}   ${fmt(r.unichainLegMs)}     ${fmt(r.endToEndMs)}`);
+    console.log(`  #${String(r.trade).padEnd(4)} ${fmt(r.toArbFiredMs)}  ${fmt(r.baseLegMs)}   ${fmt(r.unichainLegMs)}   ${fmt(r.endToEndMs)}   ${sec(r.baseOnchainSec)} / ${sec(r.unichainOnchainSec)}${r.failed ? "  FAILED" : ""}`);
   const e2e = rows.map((r) => r.endToEndMs).filter((x) => x != null).sort((a, b) => a - b);
-  if (e2e.length) console.log(`\n end-to-end: median ${e2e[Math.floor(e2e.length / 2)]} ms, min ${e2e[0]} ms, max ${e2e.at(-1)} ms over ${e2e.length} trades`);
+  if (e2e.length) console.log(`\n both legs done: median ${e2e[Math.floor(e2e.length / 2)]} ms (min ${e2e[0]}, max ${e2e.at(-1)}) over ${e2e.length} trades`);
+  const ok = rows.filter((r) => !r.failed).length;
+  const profit = rows.reduce((s, r) => s + (r.failed ? 0 : r.profit ?? 0), 0);
+  console.log(` ${ok}/${rows.length} trades ok, +${profit.toFixed(2)} GAP`);
 
   mkdirSync("latency", { recursive: true });
   const file = `latency/run-${new Date(start).toISOString().replace(/[:.]/g, "-")}.json`;
@@ -173,7 +205,7 @@ function selftest() {
   t.on("base", TOPIC.reserves, null, 1000);
   const f = t.on("lasna", TOPIC.arbFired, 1n, 1600, { profit: 20 });
   assert(f.ms === 600 && f.trade.origin.chain === "base", "ArbFired timed from the triggering event");
-  const ok = { ok: true };
+  const ok = { ok: true, latency: 1 };
   assert(!t.on("base", TOPIC.executed, 1n, 2100, ok).done, "one leg is not a round trip");
   assert(t.on("unichain", TOPIC.executed, 1n, 2900, ok).done, "second leg completes it");
   t.on("lasna", TOPIC.arbFired, 2n, 3300); // re-armed by the last Executed
@@ -183,7 +215,17 @@ function selftest() {
   assert(!t.on("unichain", TOPIC.executed, 2n, 4200, { ok: false }).done, "a failed leg is not a completed round trip");
   const [s, s2] = t.summary();
   assert(s.endToEndMs === 1900 && s.baseLegMs === 1100 && s.unichainLegMs === 1900 && !s.failed, "summary maths");
+  assert(s.baseOnchainSec === 1, "on-chain latency carried through");
   assert(s2.failed && s2.endToEndMs === null, "failed trade has no end-to-end latency");
+
+  // The live bug: Base's RPC lagged, so trade 3's Base leg showed up before Lasna's ArbFired #3.
+  const u = new Tracker();
+  u.on("base", TOPIC.reserves, null, 1000);
+  assert(u.on("base", TOPIC.executed, 3n, 1100, ok).kind === "early", "leg before its ArbFired is held");
+  u.on("lasna", TOPIC.arbFired, 3n, 1200);
+  assert(u.on("unichain", TOPIC.executed, 3n, 2000, ok).done, "held leg counts once ArbFired arrives");
+  assert(u.summary()[0].baseLegMs === 100 && u.summary()[0].baseOnchainSec === 1, "held leg timed from the real trigger");
+  assert(u.on("base", TOPIC.executed, 2n, 2100, ok).kind === "ignored", "legs of older unknown trades are ignored");
   console.log("selftest ok");
 }
 
